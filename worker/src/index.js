@@ -48,6 +48,10 @@ export default {
       }
       if (request.method === "GET" && path === "/api/clubs") return json({ clubs: await listClubs(env.DB) });
       if (request.method === "GET" && path === "/api/matches") return json({ matches: await listMatches(env.DB) });
+      if (request.method === "GET" && path === "/api/competitions") {
+        const { results } = await env.DB.prepare("SELECT * FROM competitions ORDER BY season DESC, name").all();
+        return json({ competitions: results });
+      }
 
       if (path.startsWith("/api/admin/")) {
         const denied = requireAdmin(request, env);
