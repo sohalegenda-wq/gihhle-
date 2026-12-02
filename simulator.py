@@ -151,6 +151,7 @@ def team_strength(team: Team) -> dict[str, float]:
 
 
 def choose_player(
+    rng: random.Random,
     active: list[dict[str, str]],
     preferred: set[str],
     fallback: set[str] | None = None,
@@ -160,7 +161,7 @@ def choose_player(
         pool = [p for p in active if p["position"] in fallback]
     if not pool:
         pool = active
-    return random.choice(pool)["name"]
+    return rng.choice(pool)["name"]
 
 
 def _substitute(
@@ -196,17 +197,11 @@ def _matchup_share(home_strength: dict[str, float], away_strength: dict[str, flo
 def simulate(home: Team, away: Team, seed: int | None = None) -> dict[str, Any]:
     rng = random.Random(seed)
 
-    # Use a local random generator so separate matches do not affect each other.
-    global random
-    original_random = random
-    random = rng
-    try:
-        return _simulate_with_random(home, away)
-    finally:
-        random = original_random
+    # Each match owns its RNG, so seeded simulations are repeatable and isolated.
+    return _simulate_with_random(home, away, rng)
 
 
-def _simulate_with_random(home: Team, away: Team) -> dict[str, Any]:
+def _simulate_with_random(home: Team, away: Team, rng: random.Random) -> dict[str, Any]:
     strengths = {home.name: team_strength(home), away.name: team_strength(away)}
     teams = (home, away)
     goals = {home.name: 0, away.name: 0}
@@ -233,7 +228,7 @@ def _simulate_with_random(home: Team, away: Team) -> dict[str, Any]:
                 if event:
                     events.append(event)
 
-        attacking = home if random.random() < home_share else away
+        attacking = home if rng.random() < home_share else away
         defending = away if attacking is home else home
         atk = strengths[attacking.name]
         dfn = strengths[defending.name]
@@ -252,7 +247,7 @@ def _simulate_with_random(home: Team, away: Team) -> dict[str, Any]:
 
         stats[attacking.name]["shots"] += 1
         shooter = choose_player(
-            active[attacking.name], ATTACKERS, MIDFIELDERS
+            rng, active[attacking.name], ATTACKERS, MIDFIELDERS
         )
         on_target_probability = clamp(.37 * atk["attack"] / dfn["defense"], .22, .57)
         if random.random() >= on_target_probability:
@@ -265,7 +260,7 @@ def _simulate_with_random(home: Team, away: Team) -> dict[str, Any]:
             continue
 
         stats[attacking.name]["on_target"] += 1
-        keeper = choose_player(active[defending.name], {"GK"})
+        keeper = choose_player(rng, active[defending.name], {"GK"})
         goal_probability = clamp(.27 * atk["attack"] / dfn["defense"], .09, .40)
         if random.random() < goal_probability:
             goals[attacking.name] += 1
@@ -275,7 +270,7 @@ def _simulate_with_random(home: Team, away: Team) -> dict[str, Any]:
                 "team": attacking.name, "player": shooter,
             }
             if assist_pool and random.random() < .72:
-                event["assist"] = random.choice(assist_pool)["name"]
+                event["assist"] = rng.choice(assist_pool)["name"]
             events.append(event)
         else:
             events.append({
