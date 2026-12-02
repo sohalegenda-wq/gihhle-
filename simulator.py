@@ -60,8 +60,8 @@ class Team:
 
         players = cls._clean_players(raw.get("players", []), f"{name}: основной состав")
         bench = cls._clean_players(raw.get("substitutes", []), f"{name}: запасные", allow_empty=True)
-        if len(players) < 11:
-            raise ValueError(f"{name}: нужно минимум 11 игроков в players, сейчас {len(players)}")
+        if len(players) != 11:
+            raise ValueError(f"{name}: в основном составе должно быть ровно 11 игроков, сейчас {len(players)}")
         if not any(p["position"] == "GK" for p in players):
             raise ValueError(f"{name}: в основном составе должен быть хотя бы один GK")
 
@@ -72,6 +72,10 @@ class Team:
         planned = raw.get("substitutions", [])
         if not isinstance(planned, list):
             raise ValueError(f"{name}: substitutions должен быть списком")
+        starting_names = {p["name"] for p in players}
+        bench_names = {p["name"] for p in bench}
+        used_out: set[str] = set()
+        used_in: set[str] = set()
         for item in planned:
             if not isinstance(item, dict):
                 raise ValueError(f"{name}: каждая замена должна быть объектом")
@@ -81,8 +85,18 @@ class Team:
                 raise ValueError(f"{name}: у замены должно быть числовое поле minute")
             if not 1 <= minute <= 90:
                 raise ValueError(f"{name}: минута замены должна быть от 1 до 90")
-            if not item.get("player_out") or not item.get("player_in"):
+            player_out = item.get("player_out")
+            player_in = item.get("player_in")
+            if not player_out or not player_in:
                 raise ValueError(f"{name}: у замены нужны player_out и player_in")
+            if player_out not in starting_names:
+                raise ValueError(f"{name}: игрок на замену не найден в основном составе: {player_out}")
+            if player_in not in bench_names:
+                raise ValueError(f"{name}: выходящий игрок не найден среди запасных: {player_in}")
+            if player_out in used_out or player_in in used_in:
+                raise ValueError(f"{name}: один игрок не может повторяться в запланированных заменах")
+            used_out.add(player_out)
+            used_in.add(player_in)
 
         return cls(
             name=name,
@@ -194,6 +208,8 @@ def _matchup_share(home_strength: dict[str, float], away_strength: dict[str, flo
 
 
 def simulate(home: Team, away: Team, seed: int | None = None) -> dict[str, Any]:
+    if home.name == away.name:
+        raise ValueError("Названия домашней и гостевой команд должны различаться")
     rng = random.Random(seed)
 
     # Each match owns its RNG, so seeded simulations are repeatable and isolated.
