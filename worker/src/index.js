@@ -1,0 +1,144 @@
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" }
+});
+const id = () => crypto.randomUUID();
+const body = async request => {
+  try { return await request.json(); } catch { return null; }
+};
+const isAdmin = (request, env) => {
+  const token = request.headers.get("authorization") || "";
+  return Boolean(env.ADMIN_TOKEN && token === `Bearer ${env.ADMIN_TOKEN}`);
+};
+const requireAdmin = (request, env) => isAdmin(request, env) ? null : json({ error: "Доступ запрещён" }, 401);
+
+async function listClubs(db) {
+  const { results } = await db.prepare("SELECT * FROM clubs ORDER BY name").all();
+  return results.map(c => ({ ...c, squad: safeJson(c.squad_json, {}) }));
+}
+function safeJson(value, fallback) {
+  try { return JSON.parse(value); } catch { return fallback; }
+}
+async function listMatches(db) {
+  const { results } = await db.prepare(`
+    SELECT m.*, h.name AS home_name, a.name AS away_name, c.name AS competition_name
+    FROM matches m
+    JOIN clubs h ON h.id = m.home_club_id
+    JOIN clubs a ON a.id = m.away_club_id
+    LEFT JOIN competitions c ON c.id = m.competition_id
+    ORDER BY COALESCE(m.kickoff, m.created_at) DESC
+  `).all();
+  return results.map(m => ({ ...m, report: safeJson(m.report_json, {}) }));
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: {
+      "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization",
+      "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS"
+    }});
+    if (!env.DB) return json({ error: "D1 binding DB не настроен" }, 500);
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/$/, "") || "/";
+
+    try {
+      if (request.method === "GET" && path === "/api/health") {
+        await env.DB.prepare("SELECT 1").first();
+        return json({ ok: true, service: "VFL API", database: "connected" });
+      }
+      if (request.method === "GET" && path === "/api/clubs") return json({ clubs: await listClubs(env.DB) });
+      if (request.method === "GET" && path === "/api/matches") return json({ matches: await listMatches(env.DB) });
+
+      if (path.startsWith("/api/admin/")) {
+        const denied = requireAdmin(request, env);
+        if (denied) return denied;
+      }
+
+      if (request.method === "GET" && path === "/api/admin/overview") {
+        const [clubs, matches, competitions] = await Promise.all([
+          env.DB.prepare("SELECT COUNT(*) AS n FROM clubs").first(),
+          env.DB.prepare("SELECT COUNT(*) AS n FROM matches").first(),
+          env.DB.prepare("SELECT COUNT(*) AS n FROM competitions").first()
+        ]);
+        return json({ clubs: clubs.n, matches: matches.n, competitions: competitions.n });
+      }
+
+      if (request.method === "POST" && path === "/api/admin/clubs") {
+        const data = await body(request);
+        if (!data?.name?.trim()) return json({ error: "Укажите название клуба" }, 400);
+        const clubId = id();
+        const squad = data.squad || { players: [], substitutes: [] };
+        await env.DB.prepare(`INSERT INTO clubs (id,name,short_name,country,city,stadium,formation,tactic,squad_json)
+          VALUES (?,?,?,?,?,?,?,?,?)`).bind(clubId, data.name.trim(), data.short_name || "", data.country || "",
+          data.city || "", data.stadium || "", data.formation || "4-4-2", data.tactic || "", JSON.stringify(squad)).run();
+        return json({ ok: true, id: clubId }, 201);
+      }
+
+      const clubMatch = path.match(/^\/api\/admin\/clubs\/([^/]+)$/);
+      if (clubMatch && request.method === "PUT") {
+        const data = await body(request);
+        if (!data?.name?.trim()) return json({ error: "Укажите название клуба" }, 400);
+        const result = await env.DB.prepare(`UPDATE clubs SET name=?,short_name=?,country=?,city=?,stadium=?,
+          formation=?,tactic=?,squad_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+          .bind(data.name.trim(), data.short_name || "", data.country || "", data.city || "", data.stadium || "",
+            data.formation || "4-4-2", data.tactic || "", JSON.stringify(data.squad || {players:[],substitutes:[]}), clubMatch[1]).run();
+        return result.meta.changes ? json({ ok: true }) : json({ error: "Клуб не найден" }, 404);
+      }
+      if (clubMatch && request.method === "DELETE") {
+        const result = await env.DB.prepare("DELETE FROM clubs WHERE id=?").bind(clubMatch[1]).run();
+        return result.meta.changes ? json({ ok: true }) : json({ error: "Клуб не найден" }, 404);
+      }
+
+      if (request.method === "POST" && path === "/api/admin/competitions") {
+        const data = await body(request);
+        if (!data?.name?.trim()) return json({ error: "Укажите название турнира" }, 400);
+        const competitionId = id();
+        await env.DB.prepare("INSERT INTO competitions (id,name,season,status) VALUES (?,?,?,?)")
+          .bind(competitionId, data.name.trim(), data.season || "2027/28", data.status || "upcoming").run();
+        return json({ ok: true, id: competitionId }, 201);
+      }
+
+      if (request.method === "POST" && path === "/api/admin/matches") {
+        const data = await body(request);
+        if (!data?.home_club_id || !data?.away_club_id || data.home_club_id === data.away_club_id)
+          return json({ error: "Выберите два разных клуба" }, 400);
+        const matchId = id();
+        await env.DB.prepare(`INSERT INTO matches (id,competition_id,home_club_id,away_club_id,kickoff,venue,status,mode)
+          VALUES (?,?,?,?,?,?,?,?)`).bind(matchId, data.competition_id || null, data.home_club_id,
+          data.away_club_id, data.kickoff || null, data.venue || "", data.status || "scheduled",
+          data.mode || "manual").run();
+        return json({ ok: true, id: matchId }, 201);
+      }
+
+      const matchResult = path.match(/^\/api\/admin\/matches\/([^/]+)\/result$/);
+      if (matchResult && request.method === "PUT") {
+        const data = await body(request);
+        if (!Number.isInteger(data?.home_score) || !Number.isInteger(data?.away_score) ||
+            data.home_score < 0 || data.away_score < 0) return json({ error: "Счёт должен быть целыми неотрицательными числами" }, 400);
+        const result = await env.DB.prepare(`UPDATE matches SET home_score=?,away_score=?,status='played',
+          mode=?,report_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+          .bind(data.home_score, data.away_score, data.mode || "manual", JSON.stringify(data.report || {}), matchResult[1]).run();
+        if (!result.meta.changes) return json({ error: "Матч не найден" }, 404);
+        await env.DB.prepare("DELETE FROM match_events WHERE match_id=?").bind(matchResult[1]).run();
+        for (const event of (Array.isArray(data.events) ? data.events : [])) {
+          if (!Number.isInteger(event.minute) || event.minute < 1 || event.minute > 130) continue;
+          await env.DB.prepare(`INSERT INTO match_events (id,match_id,minute,event_type,club_id,player_name,related_player_name,detail)
+            VALUES (?,?,?,?,?,?,?,?)`).bind(id(), matchResult[1], event.minute, event.type || "goal",
+            event.club_id || null, event.player_name || "", event.related_player_name || "", event.detail || "").run();
+        }
+        return json({ ok: true });
+      }
+
+      if (request.method === "GET" && path.startsWith("/api/matches/")) {
+        const matchId = path.split("/").pop();
+        const match = await env.DB.prepare("SELECT * FROM matches WHERE id=?").bind(matchId).first();
+        if (!match) return json({ error: "Матч не найден" }, 404);
+        const { results: events } = await env.DB.prepare("SELECT * FROM match_events WHERE match_id=? ORDER BY minute,id").bind(matchId).all();
+        return json({ ...match, report: safeJson(match.report_json, {}), events });
+      }
+      return json({ error: "Маршрут не найден" }, 404);
+    } catch (error) {
+      return json({ error: error.message || "Внутренняя ошибка API" }, 500);
+    }
+  }
+};
