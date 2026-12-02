@@ -1,0 +1,51 @@
+{
+  "name": "VFL Demo XI",
+  "formation": "4-3-3",
+  "players": [
+    {
+      "name": "Goalkeeper",
+      "position": "GK"
+    },
+    {
+      "name": "Left Back",
+      "position": "LB"
+    },
+    {
+      "name": "Centre Back 1",
+      "position": "CB"
+    },
+    {
+      "name": "Centre Back 2",
+      "position": "CB"
+    },
+    {
+      "name": "Right Back",
+      "position": "RB"
+    },
+    {
+      "name": "Defensive Midfielder",
+      "position": "CDM"
+    },
+    {
+      "name": "Central Midfielder",
+      "position": "CM"
+    },
+    {
+      "name": "Attacking Midfielder",
+      "position": "CAM"
+    },
+    {
+      "name": "Left Winger",
+      "position": "LW"
+    },
+    {
+      "name": "Striker",
+      "position": "ST"
+    },
+    {
+      "name": "Right Winger",
+      "position": "RW"
+    }
+  ],
+  "tactic": "Контроль владения, короткий розыгрыш, высокий прессинг, контрпрессинг, атаки через фланги и вертикальные передачи."
+}
