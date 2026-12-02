@@ -1,22 +1,28 @@
-# VFL Match Engine (prototype)
+# VFL Match Engine
 
-A first runnable Python prototype for VFL. It accepts two club JSON files, reads their formations, squads and long free-form tactical descriptions, then simulates a 90-minute match and prints a JSON report.
+Python-прототип симулятора матчей VFL. Принимает два JSON-файла клубов, читает стартовый состав, запасных, замены и свободный текст тактики, затем создаёт отчёт матча в JSON.
 
-## Run
+## Запуск
 
-Python 3.10+ is recommended. No third-party packages are required.
-
-```bash
-python simulator.py examples/arsenal.json examples/dedushki.json
-```
-
-Repeatable test:
+Нужен Python 3.10+; сторонние библиотеки не требуются.
 
 ```bash
 python simulator.py examples/arsenal.json examples/dedushki.json --seed 42
 ```
 
-## Club JSON format
+Сохранить отчёт в файл:
+
+```bash
+python simulator.py examples/arsenal.json examples/dedushki.json --seed 42 --output match.json
+```
+
+Запустить тесты:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Формат клуба
 
 ```json
 {
@@ -25,18 +31,28 @@ python simulator.py examples/arsenal.json examples/dedushki.json --seed 42
   "players": [
     {"name": "Player", "position": "GK"}
   ],
-  "tactic": "Paste the complete tactical text here"
+  "substitutes": [
+    {"name": "Substitute", "position": "CM"}
+  ],
+  "substitutions": [
+    {"minute": 65, "player_out": "Player", "player_in": "Substitute"}
+  ],
+  "tactic": "Полное описание тактики обычным текстом"
 }
 ```
 
-Use positions such as GK, CB, LB, RB, CDM, CM, CAM, LM, RM, LW, RW, ST, CF. At least 11 players are required.
+В стартовом составе должно быть не меньше 11 игроков и минимум один вратарь. Допустимые позиции: GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LM, RM, LW, RW, ST, CF. Имена игроков в составе и запасе не должны повторяться.
 
-## Current limitations
+## Что уже работает
 
-- This is an initial engine prototype, not an AI coach and not a finished league website.
-- It does not use player ratings. At this stage, squad positions and tactical keywords influence team-level tendencies.
-- It produces a basic score, shots, shots on target, corners, goals, assists and saves.
-- It does not yet implement substitutions, cards, injuries, season tables, persistence, or detailed tactical phase transitions.
-- Tactical wording is currently interpreted with a small keyword dictionary. The next development step is to improve the tactical parser and add match-state logic.
+- Чтение двух составов из JSON.
+- Разбор тактических идей: владение, прессинг, контрпрессинг, фланги, вертикальные атаки, высокая линия, низкий блок и адаптация.
+- Генерация голов, ударов, сейвов, угловых и владения.
+- Запланированные замены из списка substitutions.
+- Фиксированный seed для повторяемых матчей.
+- Сохранение полного отчёта в JSON.
+- Никаких рейтингов игроков и сторонних Python-пакетов.
 
-The goal is to validate the simulation core before adding a web interface or database.
+## Ограничения прототипа
+
+Это не готовый ИИ-тренер и не полноценный футбольный движок. Текст тактики пока разбирается по словарю фраз, а не языковой моделью. Модель матча упрощена: нет полноценной карты поля, индивидуальных характеристик игроков, карточек, травм, календаря и таблицы сезона. Следующий этап — проверять баланс на серии матчей, расширять тактическую модель и только после этого подключать базу данных и сайт.
