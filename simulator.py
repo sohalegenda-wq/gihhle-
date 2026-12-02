@@ -90,9 +90,9 @@ class Team:
             if not player_out or not player_in:
                 raise ValueError(f"{name}: у замены нужны player_out и player_in")
             if player_out not in starting_names:
-                raise ValueError(f"{name}: игрок на замену не найден в основном составе: {player_out}")
+                raise ValueError(f"{name}: уходящий игрок не найден в основном составе: {player_out}")
             if player_in not in bench_names:
-                raise ValueError(f"{name}: выходящий игрок не найден среди запасных: {player_in}")
+                raise ValueError(f"{name}: входящий игрок не найден среди запасных: {player_in}")
             if player_out in used_out or player_in in used_in:
                 raise ValueError(f"{name}: один игрок не может повторяться в запланированных заменах")
             used_out.add(player_out)
