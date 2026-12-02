@@ -222,7 +222,7 @@ def _simulate_with_random(home: Team, away: Team, rng: random.Random) -> dict[st
             for index, change in enumerate(team.planned_substitutions):
                 if index in changes_done[team.name] or int(change["minute"]) > minute:
                     continue
-                event = _substitute(team, active[team.name], benches[team.name], change, minute)
+                event = _substitute(team, active[team.name], benches[team.name], change, int(change["minute"]))
                 changes_done[team.name].add(index)
                 if event:
                     events.append(event)
