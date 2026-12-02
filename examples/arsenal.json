@@ -1,0 +1,32 @@
+{
+  "name": "Arsenal",
+  "formation": "4-3-3",
+  "players": [
+    {"name": "David Raya", "position": "GK"},
+    {"name": "Federico Dimarco", "position": "LB"},
+    {"name": "William Saliba", "position": "CB"},
+    {"name": "Gabriel", "position": "CB"},
+    {"name": "Konrad Laimer", "position": "RB"},
+    {"name": "Declan Rice", "position": "CM"},
+    {"name": "Bruno Guimaraes", "position": "CM"},
+    {"name": "Martin Odegaard", "position": "CAM"},
+    {"name": "Vinicius Junior", "position": "LW"},
+    {"name": "Viktor Gyokeres", "position": "ST"},
+    {"name": "Bukayo Saka", "position": "RW"}
+  ],
+  "substitutes": [
+    {"name": "Myles Lewis-Skelly", "position": "LB"},
+    {"name": "Eberechi Eze", "position": "CAM"},
+    {"name": "Mikel Merino", "position": "CM"},
+    {"name": "Kai Havertz", "position": "ST"},
+    {"name": "Ezri Konsa", "position": "CB"}
+  ],
+  "substitutions": [
+    {"minute": 65, "player_out": "Federico Dimarco", "player_in": "Myles Lewis-Skelly"},
+    {"minute": 65, "player_out": "Martin Odegaard", "player_in": "Eberechi Eze"},
+    {"minute": 70, "player_out": "Bruno Guimaraes", "player_in": "Mikel Merino"},
+    {"minute": 70, "player_out": "Viktor Gyokeres", "player_in": "Kai Havertz"},
+    {"minute": 75, "player_out": "William Saliba", "player_in": "Ezri Konsa"}
+  ],
+  "tactic": "Контроль мяча и короткий розыгрыш. Высокий прессинг и контрпрессинг после потери. Райя начинает атаки передачами, защитники страхуют друг друга. Райс балансирует между обороной и центром, Гимарайнш помогает в переходах, Эдегор создаёт моменты между линиями. Винисиус и Сака растягивают фланги, форвард открывается за спину. Во втором тайме команда повышает темп, ищет слабый фланг соперника и использует вертикальные передачи."
+}
