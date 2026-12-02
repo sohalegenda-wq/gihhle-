@@ -32,6 +32,21 @@ class MatchEngineTests(unittest.TestCase):
             )
             self.assertEqual(count, event_count)
 
+    def test_player_statistics_track_goals_assists_tackles_and_saves(self):
+        result = simulate(make_team("Home"), make_team("Away"), seed=19)
+        for club, players in result["player_stats"].items():
+            self.assertEqual(len(players), 11)
+            for values in players.values():
+                self.assertTrue(all(values[key] >= 0 for key in ("goals", "assists", "tackles", "saves")))
+            self.assertEqual(
+                sum(values["goals"] for values in players.values()),
+                result["score"][club],
+            )
+        self.assertEqual(
+            sum(values["saves"] for values in result["player_stats"]["Away"].values()),
+            sum(event["type"] == "Сэйв" and event["team"] == "Away" for event in result["events"]),
+        )
+
     def test_substitution_is_recorded(self):
         home = make_team("Home")
         home.substitutes = [{"name": "Home sub", "position": "CM"}]
