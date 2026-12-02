@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -240,8 +239,8 @@ def _simulate_with_random(home: Team, away: Team, rng: random.Random) -> dict[st
         protect_penalty = -.045 if minute >= 70 and score_diff > 0 else 0
         shot_probability = clamp(.48 * atk["attack"] * atk["control"] / dfn["defense"]
                                  + chase_boost + protect_penalty, .25, .68)
-        if random.random() > shot_probability:
-            if random.random() < .045:
+        if rng.random() > shot_probability:
+            if rng.random() < .045:
                 stats[attacking.name]["fouls"] += 1
             continue
 
@@ -250,26 +249,26 @@ def _simulate_with_random(home: Team, away: Team, rng: random.Random) -> dict[st
             rng, active[attacking.name], ATTACKERS, MIDFIELDERS
         )
         on_target_probability = clamp(.37 * atk["attack"] / dfn["defense"], .22, .57)
-        if random.random() >= on_target_probability:
+        if rng.random() >= on_target_probability:
             events.append({
                 "minute": minute, "type": "Удар мимо",
                 "team": attacking.name, "player": shooter,
             })
-            if random.random() < .13:
+            if rng.random() < .13:
                 stats[attacking.name]["corners"] += 1
             continue
 
         stats[attacking.name]["on_target"] += 1
         keeper = choose_player(rng, active[defending.name], {"GK"})
         goal_probability = clamp(.27 * atk["attack"] / dfn["defense"], .09, .40)
-        if random.random() < goal_probability:
+        if rng.random() < goal_probability:
             goals[attacking.name] += 1
             assist_pool = [p for p in active[attacking.name] if p["name"] != shooter]
             event = {
                 "minute": minute, "type": "ГОЛ",
                 "team": attacking.name, "player": shooter,
             }
-            if assist_pool and random.random() < .72:
+            if assist_pool and rng.random() < .72:
                 event["assist"] = rng.choice(assist_pool)["name"]
             events.append(event)
         else:
@@ -277,7 +276,7 @@ def _simulate_with_random(home: Team, away: Team, rng: random.Random) -> dict[st
                 "minute": minute, "type": "Сэйв",
                 "team": defending.name, "player": keeper, "shot_by": shooter,
             })
-            if random.random() < .16:
+            if rng.random() < .16:
                 stats[attacking.name]["corners"] += 1
 
     # Convert 30 three-minute phases into percentages that add up to exactly 100.
