@@ -1,133 +1,326 @@
 #!/usr/bin/env python3
-"""VFL prototype match simulator. No player ratings or external dependencies."""
+"""VFL match engine prototype. Pure Python, no player ratings or third-party packages."""
 from __future__ import annotations
 
 import argparse
 import json
 import random
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-ATTACK_WORDS = {
-    "pressing": ("прессинг", "контрпресс", "давлен", "press"),
-    "possession": ("владен", "коротк", "розыгрыш", "контроль", "possession"),
-    "direct": ("вертикал", "длинн", "диагонал", "контратак", "direct"),
-    "width": ("фланг", "ширин", "крайн", "перекры"),
-    "high_line": ("высокая линия", "офсайд", "высокий блок"),
-    "low_block": ("низкий блок", "глубокая оборона", "компактн"),
-    "counterpress": ("контрпресс", "пять секунд", "5 секунд", "counterpress"),
-    "adapt": ("адаптир", "подстраив", "слабый фланг", "анализ соперника"),
+POSITIONS = {
+    "GK", "CB", "LB", "RB", "LWB", "RWB", "CDM", "CM", "CAM",
+    "LM", "RM", "LW", "RW", "ST", "CF",
 }
+DEFENDERS = {"CB", "LB", "RB", "LWB", "RWB"}
+MIDFIELDERS = {"CDM", "CM", "CAM", "LM", "RM"}
+ATTACKERS = {"LW", "RW", "ST", "CF", "CAM"}
 
-@dataclass
-class Team:
-    name: str
-    formation: str
-    players: list[dict[str, str]]
-    tactic: str
-
-    @classmethod
-    def load(cls, path: str) -> "Team":
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
-        players = raw.get("players", [])
-        if len(players) < 11:
-            raise ValueError(f"{raw.get('name', 'Команда')}: нужно минимум 11 игроков, сейчас {len(players)}")
-        return cls(raw["name"], raw.get("formation", "4-4-2"), players, raw.get("tactic", ""))
-
-    def find_players(self, positions: tuple[str, ...]) -> list[dict[str, str]]:
-        return [p for p in self.players if p.get("position", "").upper() in positions]
-
-    def tactical_profile(self) -> dict[str, int]:
-        text = self.tactic.lower()
-        return {key: sum(1 for phrase in phrases if phrase in text)
-                for key, phrases in ATTACK_WORDS.items()}
+# Phrase counts are capped so repeating a keyword 40 times does not create
+# a super-team. The engine reads tactical intent, not magic bonuses.
+TACTIC_TERMS = {
+    "pressing": ("прессинг", "давлен", "высокий отбор", "press"),
+    "counterpress": ("контрпресс", "контр-пресс", "пять секунд", "5 секунд", "counterpress"),
+    "possession": ("владен", "коротк", "розыгрыш", "контроль мяча", "possession"),
+    "direct": ("вертикал", "длинн", "диагонал", "контратак", "direct"),
+    "width": ("фланг", "ширин", "крайн", "перекрытие фланга", "width"),
+    "high_line": ("высокая линия", "линия обороны высоко", "офсайдная ловушка", "high line"),
+    "low_block": ("низкий блок", "глубокая оборона", "низкая оборона", "low block"),
+    "adapt": ("адаптир", "подстраив", "слабый фланг", "анализ соперника"),
+    "transition": ("переход", "быстрый выход", "вертикальный транзит", "transition"),
+}
 
 
 def clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+@dataclass
+class Team:
+    name: str
+    formation: str
+    players: list[dict[str, str]]
+    tactic: str = ""
+    substitutes: list[dict[str, str]] = field(default_factory=list)
+    planned_substitutions: list[dict[str, Any]] = field(default_factory=list)
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Team":
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Не удалось прочитать файл команды {path}: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError(f"{path}: корневой JSON должен быть объектом")
+
+        name = str(raw.get("name", "")).strip()
+        if not name:
+            raise ValueError(f"{path}: у команды нет name")
+
+        players = cls._clean_players(raw.get("players", []), f"{name}: основной состав")
+        bench = cls._clean_players(raw.get("substitutes", []), f"{name}: запасные", allow_empty=True)
+        if len(players) < 11:
+            raise ValueError(f"{name}: нужно минимум 11 игроков в players, сейчас {len(players)}")
+        if not any(p["position"] == "GK" for p in players):
+            raise ValueError(f"{name}: в основном составе должен быть хотя бы один GK")
+
+        names = [p["name"].casefold() for p in players + bench]
+        if len(names) != len(set(names)):
+            raise ValueError(f"{name}: имена игроков должны быть уникальными")
+
+        planned = raw.get("substitutions", [])
+        if not isinstance(planned, list):
+            raise ValueError(f"{name}: substitutions должен быть списком")
+        for item in planned:
+            if not isinstance(item, dict):
+                raise ValueError(f"{name}: каждая замена должна быть объектом")
+            try:
+                minute = int(item["minute"])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError(f"{name}: у замены должно быть числовое поле minute")
+            if not 1 <= minute <= 90:
+                raise ValueError(f"{name}: минута замены должна быть от 1 до 90")
+            if not item.get("player_out") or not item.get("player_in"):
+                raise ValueError(f"{name}: у замены нужны player_out и player_in")
+
+        return cls(
+            name=name,
+            formation=str(raw.get("formation", "4-4-2")),
+            players=players,
+            tactic=str(raw.get("tactic", "")),
+            substitutes=bench,
+            planned_substitutions=sorted(planned, key=lambda x: int(x["minute"])),
+        )
+
+    @staticmethod
+    def _clean_players(raw: Any, label: str, allow_empty: bool = False) -> list[dict[str, str]]:
+        if not isinstance(raw, list):
+            raise ValueError(f"{label}: ожидается список")
+        result = []
+        for index, item in enumerate(raw, 1):
+            if not isinstance(item, dict):
+                raise ValueError(f"{label}, игрок {index}: ожидается объект")
+            name = str(item.get("name", "")).strip()
+            position = str(item.get("position", "")).upper().strip()
+            if not name:
+                raise ValueError(f"{label}, игрок {index}: отсутствует name")
+            if position not in POSITIONS:
+                raise ValueError(f"{label}, {name}: неизвестная позиция {position!r}")
+            result.append({"name": name, "position": position})
+        if not result and not allow_empty:
+            raise ValueError(f"{label}: список игроков пуст")
+        return result
+
+    def tactical_profile(self) -> dict[str, int]:
+        text = self.tactic.lower()
+        profile = {}
+        for key, phrases in TACTIC_TERMS.items():
+            hits = sum(1 for phrase in phrases if phrase in text)
+            profile[key] = min(hits, 3)
+        return profile
+
+
 def team_strength(team: Team) -> dict[str, float]:
-    profile = team.tactical_profile()
-    players = team.players
-    defenders = sum(p.get("position", "").upper() in {"GK", "CB", "LB", "RB", "LWB", "RWB"} for p in players)
-    midfielders = sum(p.get("position", "").upper() in {"CM", "CDM", "CAM", "LM", "RM", "LW", "RW"} for p in players)
-    forwards = sum(p.get("position", "").upper() in {"ST", "CF", "LW", "RW"} for p in players)
-    attack = 1.0 + min(profile["direct"], 3) * .035 + min(profile["width"], 3) * .025
-    control = 1.0 + min(profile["possession"], 4) * .035 + min(midfielders, 5) * .012
-    press = 1.0 + min(profile["pressing"] + profile["counterpress"], 4) * .025
-    defense = 1.0 + min(profile["low_block"], 3) * .035 + min(defenders, 5) * .012
-    if profile["high_line"]:
-        defense += .025
-        attack += .015
+    """Build balanced team tendencies from positions and tactical instructions."""
+    p = team.tactical_profile()
+    defenders = sum(x["position"] in DEFENDERS for x in team.players[:11])
+    midfielders = sum(x["position"] in MIDFIELDERS for x in team.players[:11])
+    attackers = sum(x["position"] in ATTACKERS for x in team.players[:11])
+
+    attack = 1.0 + min(p["direct"], 3) * .025 + min(p["width"], 3) * .018
+    control = 1.0 + min(p["possession"], 3) * .03 + min(midfielders, 5) * .012
+    press = 1.0 + min(p["pressing"] + p["counterpress"], 4) * .018
+    defense = 1.0 + min(p["low_block"], 3) * .025 + min(defenders, 5) * .012
+
+    if p["high_line"]:
+        press += .015
+        defense -= .012  # a high line creates space behind it
+    if p["adapt"]:
+        control += .012
+    if p["transition"]:
+        attack += .018
+
     return {
-        "attack": clamp(attack + min(forwards, 5) * .012, .85, 1.35),
-        "control": clamp(control, .85, 1.3),
-        "press": clamp(press, .85, 1.25),
-        "defense": clamp(defense, .85, 1.3),
+        "attack": clamp(attack + min(attackers, 5) * .01, .88, 1.28),
+        "control": clamp(control, .88, 1.25),
+        "press": clamp(press, .88, 1.22),
+        "defense": clamp(defense, .86, 1.24),
     }
 
 
-def choose_player(team: Team, positions: tuple[str, ...], fallback: tuple[str, ...] = ()) -> str:
-    pool = team.find_players(positions) or team.find_players(fallback) or team.players
+def choose_player(
+    active: list[dict[str, str]],
+    preferred: set[str],
+    fallback: set[str] | None = None,
+) -> str:
+    pool = [p for p in active if p["position"] in preferred]
+    if not pool and fallback:
+        pool = [p for p in active if p["position"] in fallback]
+    if not pool:
+        pool = active
     return random.choice(pool)["name"]
 
 
+def _substitute(
+    team: Team,
+    active: list[dict[str, str]],
+    bench: list[dict[str, str]],
+    change: dict[str, Any],
+    minute: int,
+) -> dict[str, Any] | None:
+    outgoing = next((p for p in active if p["name"] == change["player_out"]), None)
+    incoming = next((p for p in bench if p["name"] == change["player_in"]), None)
+    if outgoing is None or incoming is None:
+        return None
+    active.remove(outgoing)
+    bench.remove(incoming)
+    active.append(incoming)
+    bench.append(outgoing)
+    return {
+        "minute": minute,
+        "type": "Замена",
+        "team": team.name,
+        "player_out": outgoing["name"],
+        "player_in": incoming["name"],
+    }
+
+
+def _matchup_share(home_strength: dict[str, float], away_strength: dict[str, float]) -> float:
+    home_control = home_strength["control"] * home_strength["press"]
+    away_control = away_strength["control"] * away_strength["press"]
+    return clamp(.5 + (home_control / max(.1, away_control) - 1) * .15, .36, .64)
+
+
 def simulate(home: Team, away: Team, seed: int | None = None) -> dict[str, Any]:
-    if seed is not None:
-        random.seed(seed)
-    hs, aws = team_strength(home), team_strength(away)
+    rng = random.Random(seed)
+
+    # Use a local random generator so separate matches do not affect each other.
+    global random
+    original_random = random
+    random = rng
+    try:
+        return _simulate_with_random(home, away)
+    finally:
+        random = original_random
+
+
+def _simulate_with_random(home: Team, away: Team) -> dict[str, Any]:
+    strengths = {home.name: team_strength(home), away.name: team_strength(away)}
+    teams = (home, away)
     goals = {home.name: 0, away.name: 0}
-    stats = {home.name: {"shots": 0, "on_target": 0, "corners": 0, "possession": 0},
-             away.name: {"shots": 0, "on_target": 0, "corners": 0, "possession": 0}}
+    stats = {
+        t.name: {
+            "shots": 0, "on_target": 0, "corners": 0, "possession": 0,
+            "fouls": 0, "offsides": 0,
+        } for t in teams
+    }
     events: list[dict[str, Any]] = []
-    home_control = hs["control"] * hs["press"] / max(.1, aws["control"] * aws["press"])
-    home_share = clamp(.5 + (home_control - 1) * .16, .35, .65)
+    active = {t.name: list(t.players[:11]) for t in teams}
+    benches = {t.name: list(t.substitutes) for t in teams}
+    changes_done = {t.name: set() for t in teams}
+    home_share = _matchup_share(strengths[home.name], strengths[away.name])
 
     for minute in range(3, 91, 3):
+        # Apply only explicitly scheduled substitutions. Invalid changes are skipped safely.
+        for team in teams:
+            for index, change in enumerate(team.planned_substitutions):
+                if index in changes_done[team.name] or int(change["minute"]) > minute:
+                    continue
+                event = _substitute(team, active[team.name], benches[team.name], change, minute)
+                changes_done[team.name].add(index)
+                if event:
+                    events.append(event)
+
         attacking = home if random.random() < home_share else away
         defending = away if attacking is home else home
-        atk = hs if attacking is home else aws
-        dfn = aws if defending is away else hs
+        atk = strengths[attacking.name]
+        dfn = strengths[defending.name]
         stats[attacking.name]["possession"] += 3
-        if random.random() > clamp(.105 * atk["attack"] * atk["control"] / dfn["defense"], .045, .19):
+
+        # Teams chasing the match take more risks late on.
+        score_diff = goals[attacking.name] - goals[defending.name]
+        chase_boost = .08 if minute >= 60 and score_diff < 0 else 0
+        protect_penalty = -.045 if minute >= 70 and score_diff > 0 else 0
+        shot_probability = clamp(.48 * atk["attack"] * atk["control"] / dfn["defense"]
+                                 + chase_boost + protect_penalty, .25, .68)
+        if random.random() > shot_probability:
+            if random.random() < .045:
+                stats[attacking.name]["fouls"] += 1
             continue
+
         stats[attacking.name]["shots"] += 1
-        shooter = choose_player(attacking, ("ST", "CF", "LW", "RW", "CAM"), ("CM", "LM", "RM"))
-        on_target = random.random() < clamp(.34 * atk["attack"] / dfn["defense"], .20, .58)
-        if not on_target:
-            events.append({"minute": minute, "type": "Удар мимо", "team": attacking.name, "player": shooter})
+        shooter = choose_player(
+            active[attacking.name], ATTACKERS, MIDFIELDERS
+        )
+        on_target_probability = clamp(.37 * atk["attack"] / dfn["defense"], .22, .57)
+        if random.random() >= on_target_probability:
+            events.append({
+                "minute": minute, "type": "Удар мимо",
+                "team": attacking.name, "player": shooter,
+            })
+            if random.random() < .13:
+                stats[attacking.name]["corners"] += 1
             continue
+
         stats[attacking.name]["on_target"] += 1
-        keeper = choose_player(defending, ("GK",))
-        goal_chance = clamp(.25 * atk["attack"] / dfn["defense"], .08, .42)
-        if random.random() < goal_chance:
+        keeper = choose_player(active[defending.name], {"GK"})
+        goal_probability = clamp(.27 * atk["attack"] / dfn["defense"], .09, .40)
+        if random.random() < goal_probability:
             goals[attacking.name] += 1
-            assist_pool = [p for p in attacking.players if p["name"] != shooter]
-            assister = random.choice(assist_pool)["name"] if assist_pool and random.random() < .72 else None
-            event = {"minute": minute, "type": "ГОЛ", "team": attacking.name, "player": shooter}
-            if assister:
-                event["assist"] = assister
+            assist_pool = [p for p in active[attacking.name] if p["name"] != shooter]
+            event = {
+                "minute": minute, "type": "ГОЛ",
+                "team": attacking.name, "player": shooter,
+            }
+            if assist_pool and random.random() < .72:
+                event["assist"] = random.choice(assist_pool)["name"]
             events.append(event)
         else:
-            events.append({"minute": minute, "type": "Сэйв", "team": defending.name, "player": keeper, "shot_by": shooter})
-        if random.random() < .18:
-            stats[attacking.name]["corners"] += 1
+            events.append({
+                "minute": minute, "type": "Сэйв",
+                "team": defending.name, "player": keeper, "shot_by": shooter,
+            })
+            if random.random() < .16:
+                stats[attacking.name]["corners"] += 1
 
-    events.sort(key=lambda x: x["minute"])
-    return {"home": home.name, "away": away.name, "score": goals, "stats": stats, "events": events}
+    # Convert 30 three-minute phases into percentages that add up to exactly 100.
+    raw_home = stats[home.name]["possession"]
+    home_pct = round(raw_home / 90 * 100)
+    stats[home.name]["possession"] = home_pct
+    stats[away.name]["possession"] = 100 - home_pct
+    events.sort(key=lambda e: (e["minute"], 0 if e["type"] == "Замена" else 1))
+
+    return {
+        "competition": "VFL",
+        "duration": 90,
+        "home": home.name,
+        "away": away.name,
+        "formations": {home.name: home.formation, away.name: away.formation},
+        "score": goals,
+        "stats": stats,
+        "events": events,
+        "tactical_profiles": strengths,
+    }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="VFL match simulator prototype")
-    parser.add_argument("home", help="JSON file for home team")
-    parser.add_argument("away", help="JSON file for away team")
-    parser.add_argument("--seed", type=int, help="fixed seed for repeatable test")
+    parser = argparse.ArgumentParser(description="VFL match engine")
+    parser.add_argument("home", help="JSON file for the home team")
+    parser.add_argument("away", help="JSON file for the away team")
+    parser.add_argument("--seed", type=int, help="repeatable match seed")
+    parser.add_argument("--output", help="save match report to a JSON file")
     args = parser.parse_args()
-    result = simulate(Team.load(args.home), Team.load(args.away), args.seed)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+    try:
+        result = simulate(Team.load(args.home), Team.load(args.away), args.seed)
+    except ValueError as exc:
+        parser.error(str(exc))
+    rendered = json.dumps(result, ensure_ascii=False, indent=2)
+    if args.output:
+        Path(args.output).write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
 
 
 if __name__ == "__main__":
