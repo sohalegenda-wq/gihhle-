@@ -4,6 +4,6 @@ compatibility_date = "2026-12-03"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "vfl-database"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_name = "vfl"
+database_id = "50b60537-8549-424d-bb23-07f67f300205"
 migrations_dir = "migrations"
