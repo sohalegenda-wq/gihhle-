@@ -229,6 +229,12 @@ def _simulate_with_random(home: Team, away: Team, rng: random.Random) -> dict[st
     events: list[dict[str, Any]] = []
     active = {t.name: list(t.players[:11]) for t in teams}
     benches = {t.name: list(t.substitutes) for t in teams}
+    player_stats = {
+        t.name: {
+            p["name"]: {"goals": 0, "assists": 0, "tackles": 0, "saves": 0}
+            for p in t.players + t.substitutes
+        } for t in teams
+    }
     changes_done = {t.name: set() for t in teams}
     home_share = _matchup_share(strengths[home.name], strengths[away.name])
 
@@ -248,6 +254,19 @@ def _simulate_with_random(home: Team, away: Team, rng: random.Random) -> dict[st
         atk = strengths[attacking.name]
         dfn = strengths[defending.name]
         stats[attacking.name]["possession"] += 3
+
+        # Record an individual defensive action during the phase.
+        if rng.random() < .42:
+            tackler = choose_player(
+                rng, active[defending.name],
+                DEFENDERS | {"CDM", "CM", "LM", "RM"},
+            )
+            player_stats[defending.name][tackler]["tackles"] += 1
+            if rng.random() < .18:
+                events.append({
+                    "minute": minute, "type": "Отбор",
+                    "team": defending.name, "player": tackler,
+                })
 
         # Teams chasing the match take more risks late on.
         score_diff = goals[attacking.name] - goals[defending.name]
@@ -279,15 +298,19 @@ def _simulate_with_random(home: Team, away: Team, rng: random.Random) -> dict[st
         goal_probability = clamp(.27 * atk["attack"] / dfn["defense"], .09, .40)
         if rng.random() < goal_probability:
             goals[attacking.name] += 1
+            player_stats[attacking.name][shooter]["goals"] += 1
             assist_pool = [p for p in active[attacking.name] if p["name"] != shooter]
             event = {
                 "minute": minute, "type": "ГОЛ",
                 "team": attacking.name, "player": shooter,
             }
             if assist_pool and rng.random() < .72:
-                event["assist"] = rng.choice(assist_pool)["name"]
+                assist = rng.choice(assist_pool)["name"]
+                event["assist"] = assist
+                player_stats[attacking.name][assist]["assists"] += 1
             events.append(event)
         else:
+            player_stats[defending.name][keeper]["saves"] += 1
             events.append({
                 "minute": minute, "type": "Сэйв",
                 "team": defending.name, "player": keeper, "shot_by": shooter,
@@ -310,6 +333,7 @@ def _simulate_with_random(home: Team, away: Team, rng: random.Random) -> dict[st
         "formations": {home.name: home.formation, away.name: away.formation},
         "score": goals,
         "stats": stats,
+        "player_stats": player_stats,
         "events": events,
         "tactical_profiles": strengths,
     }
