@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from simulator import Team, simulate
 
@@ -47,6 +50,38 @@ class MatchEngineTests(unittest.TestCase):
         }]
         result = simulate(home, make_team("Away"), seed=3)
         self.assertIn("score", result)
+
+    def test_same_team_name_is_rejected(self):
+        home = make_team("Same")
+        away = make_team("Same")
+        with self.assertRaises(ValueError):
+            simulate(home, away, seed=1)
+
+    def test_team_file_requires_exactly_eleven_players(self):
+        positions = ["GK", "LB", "CB", "CB", "RB", "CDM", "CM", "CAM", "LW", "ST", "RW", "CF"]
+        players = [{"name": f"Player {i}", "position": pos} for i, pos in enumerate(positions)]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "team.json"
+            path.write_text(json.dumps({"name": "Test", "players": players}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "ровно 11"):
+                Team.load(path)
+
+    def test_team_file_rejects_unknown_substitution_player(self):
+        positions = ["GK", "LB", "CB", "CB", "RB", "CDM", "CM", "CAM", "LW", "ST", "RW"]
+        players = [{"name": f"Player {i}", "position": pos} for i, pos in enumerate(positions)]
+        data = {
+            "name": "Test",
+            "players": players,
+            "substitutes": [{"name": "Bench", "position": "CM"}],
+            "substitutions": [
+                {"minute": 60, "player_out": "Missing", "player_in": "Bench"}
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "team.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "основном составе"):
+                Team.load(path)
 
 
 if __name__ == "__main__":
