@@ -53,6 +53,31 @@ export default {
       }
       if (request.method === "GET" && path === "/api/clubs") return json({ clubs: await listClubs(env.DB) });
       if (request.method === "GET" && path === "/api/matches") return json({ matches: await listMatches(env.DB, url.searchParams.get("competition_id")) });
+      if (request.method === "POST" && path === "/api/matches/simulate") {
+        const data = await body(request);
+        if (!data?.home_club_id || !data?.away_club_id || data.home_club_id === data.away_club_id ||
+            !Number.isInteger(data.home_score) || !Number.isInteger(data.away_score) ||
+            data.home_score < 0 || data.away_score < 0) return json({error:"Некорректные данные симуляции"},400);
+        const [home,away] = await Promise.all([
+          env.DB.prepare("SELECT id FROM clubs WHERE id=?").bind(data.home_club_id).first(),
+          env.DB.prepare("SELECT id FROM clubs WHERE id=?").bind(data.away_club_id).first()
+        ]);
+        if (!home || !away) return json({error:"Клуб не найден"},404);
+        const matchId = id();
+        await env.DB.prepare("INSERT INTO matches (id,home_club_id,away_club_id,status,mode,home_score,away_score,report_json) VALUES (?,?,?,'played','simulation',?,?,?)")
+          .bind(matchId,data.home_club_id,data.away_club_id,data.home_score,data.away_score,JSON.stringify(data.report||{})).run();
+        const stats = Array.isArray(data.player_stats) ? data.player_stats.slice(0,60) : [];
+        for (const s of stats) {
+          const name=String(s.player_name||"").trim(), clubId=String(s.club_id||"");
+          if (!name || ![data.home_club_id,data.away_club_id].includes(clubId)) continue;
+          const n=k=>Math.max(0,Math.min(999,Math.trunc(Number(s[k])||0)));
+          const rating=s.rating===undefined||s.rating===null?null:Math.max(0,Math.min(10,Number(s.rating)));
+          await env.DB.prepare("INSERT INTO match_player_stats (id,match_id,club_id,player_name,goals,assists,saves,tackles,interceptions,shots,passes,rating,minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(id(),matchId,clubId,name,n("goals"),n("assists"),n("saves"),n("tackles"),n("interceptions"),n("shots"),n("passes"),rating,n("minutes")||90).run();
+        }
+        return json({ok:true,id:matchId,saved_players:stats.length},201);
+      }
+
       if (request.method === "GET" && path === "/api/competitions") {
         const { results } = await env.DB.prepare("SELECT * FROM competitions ORDER BY CASE category WHEN 'league' THEN 0 ELSE 1 END, season DESC, name").all();
         return json({ competitions: results });
