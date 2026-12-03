@@ -11,6 +11,11 @@ const isAdmin = (request, env) => {
   return Boolean(env.ADMIN_TOKEN && token === `Bearer ${env.ADMIN_TOKEN}`);
 };
 const requireAdmin = (request, env) => isAdmin(request, env) ? null : json({ error: "Доступ запрещён" }, 401);
+async function sha256(value) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2,"0")).join("");
+}
 
 async function listClubs(db) {
   const { results } = await db.prepare("SELECT * FROM clubs ORDER BY name").all();
@@ -55,11 +60,69 @@ export default {
       }
 
       if (path.startsWith("/api/admin/")) {
-        const denied = requireAdmin(request, env);
-        if (denied) return denied;
+        if (!adminAuth) return json({ error: "Доступ запрещён: проверьте ключ администратора" }, 401);
       }
 
-      if (request.method === "GET" && path === "/api/admin/overview") {
+      
+      if (request.method === "GET" && path === "/api/admin/admins") {
+        if (!adminAuth.master) return json({ error: "Только главный администратор может управлять доступами" }, 403);
+        const { results } = await env.DB.prepare("SELECT id,username,role,active,created_at FROM admin_accounts ORDER BY created_at DESC").all();
+        return json({ admins: results });
+      }
+      if (request.method === "POST" && path === "/api/admin/admins") {
+        if (!adminAuth.master) return json({ error: "Только главный администратор может добавлять администраторов" }, 403);
+        const data = await body(request);
+        const username = String(data?.username || "").trim();
+        if (username.length < 3) return json({ error: "Логин должен содержать минимум 3 символа" }, 400);
+        const token = "vfl_" + crypto.randomUUID().replace(/-/g,"") + crypto.randomUUID().replace(/-/g,"");
+        try {
+          await env.DB.prepare("INSERT INTO admin_accounts (id,username,token_hash,role) VALUES (?,?,?,?)")
+            .bind(id(), username, await sha256(token), data.role === "editor" ? "editor" : "admin").run();
+        } catch { return json({ error: "Такой логин уже существует" }, 409); }
+        return json({ ok: true, username, token }, 201);
+      }
+      const adminDelete = path.match(/^\\/api\\/admin\\/admins\\/([^/]+)$/);
+      if (adminDelete && request.method === "DELETE") {
+        if (!adminAuth.master) return json({ error: "Только главный администратор может удалять доступы" }, 403);
+        const result = await env.DB.prepare("DELETE FROM admin_accounts WHERE id=?").bind(adminDelete[1]).run();
+        return result.meta.changes ? json({ok:true}) : json({error:"Администратор не найден"},404);
+      }
+      if (request.method === "GET" && path.startsWith("/api/admin/matches/") && path.endsWith("/stats")) {
+        const matchId = path.split("/")[4];
+        const { results } = await env.DB.prepare("SELECT * FROM match_player_stats WHERE match_id=? ORDER BY club_id,player_name").bind(matchId).all();
+        return json({ stats: results });
+      }
+      const statsMatch = path.match(/^\\/api\\/admin\\/matches\\/([^/]+)\\/stats$/);
+      if (statsMatch && request.method === "PUT") {
+        const data = await body(request);
+        if (!Array.isArray(data?.stats)) return json({error:"Ожидается массив stats"},400);
+        const exists = await env.DB.prepare("SELECT id FROM matches WHERE id=?").bind(statsMatch[1]).first();
+        if (!exists) return json({error:"Матч не найден"},404);
+        await env.DB.prepare("DELETE FROM match_player_stats WHERE match_id=?").bind(statsMatch[1]).run();
+        for (const s of data.stats) {
+          const name = String(s.player_name || "").trim();
+          const clubId = String(s.club_id || "");
+          if (!name || !clubId) continue;
+          const values = ["goals","assists","saves","tackles","interceptions","shots","passes","minutes"];
+          const nums = values.map(k => Math.max(0, Math.min(999, Math.trunc(Number(s[k]) || 0))));
+          const rating = s.rating === null || s.rating === "" || s.rating === undefined ? null : Math.max(0,Math.min(10,Number(s.rating)));
+          await env.DB.prepare("INSERT INTO match_player_stats (id,match_id,club_id,player_name,goals,assists,saves,tackles,interceptions,shots,passes,rating,minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(id(),statsMatch[1],clubId,name,...nums.slice(0,7),rating,nums[7]).run();
+        }
+        return json({ok:true,saved:data.stats.length});
+      }
+      const matchDelete = path.match(/^\\/api\\/admin\\/matches\\/([^/]+)$/);
+      if (matchDelete && request.method === "DELETE") {
+        const result = await env.DB.prepare("DELETE FROM matches WHERE id=?").bind(matchDelete[1]).run();
+        return result.meta.changes ? json({ok:true}) : json({error:"Матч не найден"},404);
+      }
+      const competitionDelete = path.match(/^\\/api\\/admin\\/competitions\\/([^/]+)$/);
+      if (competitionDelete && request.method === "DELETE") {
+        await env.DB.prepare("DELETE FROM competition_clubs WHERE competition_id=?").bind(competitionDelete[1]).run();
+        const result = await env.DB.prepare("DELETE FROM competitions WHERE id=?").bind(competitionDelete[1]).run();
+        return result.meta.changes ? json({ok:true}) : json({error:"Турнир не найден"},404);
+      }
+\n      if (request.method === "GET" && path === "/api/admin/overview") {
         const [clubs, matches, competitions] = await Promise.all([
           env.DB.prepare("SELECT COUNT(*) AS n FROM clubs").first(),
           env.DB.prepare("SELECT COUNT(*) AS n FROM matches").first(),
