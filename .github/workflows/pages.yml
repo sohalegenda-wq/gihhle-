@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - "index.html"
+      - "admin.html"
+      - "competitions.html"
+      - "assets/**"
+      - "examples/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
