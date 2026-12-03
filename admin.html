@@ -19,6 +19,7 @@
 <section class="panel"><div class="panel-head"><h3>Создать соревнование</h3><small>COMPETITIONS</small></div><div class="formgrid"><label class="wide">Название<input id="competition-name" placeholder="VFL Championship"></label><label>Сезон<input id="competition-season" value="2026/27"></label><label>Категория<select id="competition-category"><option value="league">Национальная лига</option><option value="europe">Еврокубок</option></select></label></div><div class="actions"><button class="btn" id="add-competition">Создать соревнование</button></div><div class="panel-head" style="margin-top:22px"><h3>Заявка клуба</h3><small>REGISTRATION</small></div><div class="formgrid"><label>Соревнование<select id="register-competition"></select></label><label>Клуб<select id="register-club"></select></label></div><div class="actions"><button class="btn secondary" id="register-club-btn">Заявить клуб</button><button class="btn danger" id="delete-competition">Удалить турнир</button></div></section>
 </div>
 <section class="panel"><div class="panel-head"><h3>Матч-центр</h3><small>FIXTURES / RESULTS / PLAYER DATA</small></div><div class="formgrid"><label>Соревнование<select id="match-competition"><option value="">Без турнира</option></select></label><label>Дата и время<input id="match-date" type="datetime-local"></label><label>Хозяева<select id="home-club"></select></label><label>Гости<select id="away-club"></select></label><label class="wide">Стадион<input id="match-venue"></label></div><div class="actions"><button class="btn" id="add-match">Создать матч</button></div><div class="panel-head" style="margin-top:22px"><h3>Список матчей</h3><small id="match-count">0 MATCHES</small></div><div id="matches" class="list"><div class="empty">Загрузка…</div></div></section>
+<section class="panel"><div class="panel-head"><h3>Симулятор матча</h3><small>ADMIN ONLY · SIMULATION</small></div><p class="footnote">Симуляция создаёт официальный результат в общей базе VFL. Посетители сайта могут только просматривать опубликованные матчи.</p><div class="actions"><button class="btn" id="simulate-match">Симулировать выбранные команды</button></div><div class="status" id="sim-msg"></div></section>
 <div class="columns">
 <section class="panel"><div class="panel-head"><h3>Клубы</h3><small id="club-count">CLUB DATABASE</small></div><div id="clubs" class="list"></div></section>
 <section class="panel"><div class="panel-head"><h3>Администраторы</h3><small>ACCESS CONTROL</small></div><div id="admin-management"><div class="muted">Только главный администратор может менять доступы.</div></div></section>
@@ -53,6 +54,33 @@ window.deleteMatch=async id=>{if(!confirm("Удалить матч и всю е�
 window.deleteCompetition=async()=>{const id=$("register-competition").value;if(!id||!confirm("Удалить соревнование?"))return;try{await call("/api/admin/competitions/"+id,{method:"DELETE"});await refresh();msg("Соревнование удалено")}catch(e){msg(e.message,true)}};
 window.editResult=async id=>{const match=MATCHES.find(x=>x.id===id);if(!match)return;const h=prompt("Голы хозяев",match.home_score??0);if(h===null)return;const a=prompt("Голы гостей",match.away_score??0);if(a===null)return;const hs=Number(h),as=Number(a);if(!Number.isInteger(hs)||!Number.isInteger(as)||hs<0||as<0){msg("Некорректный счёт",true);return}const raw=prompt('События JSON: goal, yellow, red, injury, substitution. Пример: [{"minute":12,"type":"goal","club_id":"ID_КЛУБА","player_name":"Игрок","related_player_name":"Ассистент"}]',"[]");if(raw===null)return;try{const events=JSON.parse(raw);if(!Array.isArray(events))throw Error("Нужен массив");await call("/api/admin/matches/"+id+"/result",{method:"PUT",body:JSON.stringify({home_score:hs,away_score:as,mode:"manual",events,report:{source:"admin"}})});await refresh();msg("Счёт и события матча сохранены")}catch(e){msg(e.message,true)}};
 window.openStats=async id=>{$("stats-match").value=id;await loadStats()};
+async function simulateAdminMatch(){
+ const status=$("sim-msg");status.textContent="Симуляция выполняется…";status.className="status";
+ try{
+  const home=CLUBS.find(c=>c.id===$("home-club").value),away=CLUBS.find(c=>c.id===$("away-club").value);
+  if(!home||!away||home.id===away.id)throw Error("Выберите два разных клуба");
+  const roster=c=>(c.squad&&Array.isArray(c.squad.players)?c.squad.players:[]),hp=roster(home),ap=roster(away);
+  if(!hp.length||!ap.length)throw Error("У обоих клубов должен быть заполнен основной состав");
+  const randomGoals=()=>Math.random()<.08?4:Math.floor(Math.random()*4),hs=randomGoals(),as=randomGoals(),events=[],stats=[];
+  const build=(club,players,count)=>{
+   for(let n=0;n<count;n++){
+    const pool=players.filter(p=>["ST","CF","LW","RW","CAM","SS","ФРВ","ЦАП"].includes(String(p.position||"").toUpperCase()));
+    const scorer=(pool.length?pool:players)[Math.floor(Math.random()*(pool.length?pool:players).length)];
+    const others=players.filter(p=>p.name!==scorer.name),assist=Math.random()<.68&&others.length?others[Math.floor(Math.random()*others.length)]:null;
+    events.push({minute:5+Math.floor(Math.random()*85),type:"goal",club_id:club.id,player_name:scorer.name,related_player_name:assist?.name||""});
+   }
+   for(const p of players){
+    const pos=String(p.position||"").toUpperCase(),keeper=pos==="GK"||pos==="ВРТ";
+    stats.push({club_id:club.id,player_name:p.name,goals:events.filter(e=>e.club_id===club.id&&e.player_name===p.name).length,assists:events.filter(e=>e.club_id===club.id&&e.related_player_name===p.name).length,saves:keeper?1+Math.floor(Math.random()*5):0,tackles:Math.floor(Math.random()*5),interceptions:Math.floor(Math.random()*4),shots:Math.floor(Math.random()*3),passes:10+Math.floor(Math.random()*35),rating:Number((5.8+Math.random()*3.5).toFixed(1)),minutes:90});
+   }
+  };
+  build(home,hp,hs);build(away,ap,as);
+  const created=await call("/api/admin/matches",{method:"POST",body:JSON.stringify({competition_id:$("match-competition").value||null,home_club_id:home.id,away_club_id:away.id,kickoff:new Date().toISOString(),mode:"simulation",status:"scheduled"})});
+  await call("/api/admin/matches/"+created.id+"/result",{method:"PUT",body:JSON.stringify({home_score:hs,away_score:as,mode:"simulation",events,report:{source:"admin-simulator",season:"2026/27"}})});
+  await call("/api/admin/matches/"+created.id+"/stats",{method:"PUT",body:JSON.stringify({stats})});
+  await refresh();status.textContent="Матч симулирован и опубликован. Результат и статистика доступны всем посетителям.";
+ }catch(e){status.textContent=e.message;status.className="status error"}
+}
 async function loadStats(){const id=$("stats-match").value;if(!id)return;try{const d=await call("/api/admin/matches/"+id+"/stats");$("stats-json").value=JSON.stringify((d.stats||[]).map(({club_id,player_name,goals,assists,saves,tackles,interceptions,shots,passes,rating,minutes})=>({club_id,player_name,goals,assists,saves,tackles,interceptions,shots,passes,rating,minutes})),null,2);renderStats(d.stats||[]);statsMsg("Данные загружены")}catch(e){statsMsg(e.message,true)}}
 function renderStats(rows){$("stats-table").innerHTML=rows.length?'<table><thead><tr><th>Игрок</th><th>Клуб ID</th><th class="num">Г</th><th class="num">А</th><th class="num">С</th><th class="num">ОТБ</th><th class="num">ПЕР</th><th class="num">ОЦ</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+esc(x.player_name)+'</td><td>'+esc(x.club_id)+'</td><td class="num">'+x.goals+'</td><td class="num">'+x.assists+'</td><td class="num">'+x.saves+'</td><td class="num">'+x.tackles+'</td><td class="num">'+x.interceptions+'</td><td class="num">'+(x.rating??"—")+'</td></tr>').join("")+'</tbody></table>':'<div class="empty">Для этого матча статистика пока не внесена.</div>'}
 async function loadAdmins(){if(!IS_OWNER){$("admin-management").innerHTML='<div class="muted">Доступно только главному администратору.</div>';return}try{const d=await call("/api/admin/admins");$("admin-management").innerHTML='<div class="formgrid"><label>Логин нового администратора<input id="new-admin-name" placeholder="username"></label><label>Уровень доступа<select id="new-admin-role"><option value="admin">Администратор</option><option value="editor">Редактор</option></select></label></div><div class="actions"><button class="btn" id="create-admin">Создать доступ</button></div><div id="new-admin-token"></div><div class="list" style="margin-top:12px">'+(d.admins||[]).map(a=>'<div class="entry"><div><strong>'+esc(a.username)+'</strong><p>'+esc(a.role)+' · '+(a.active?"активен":"отключён")+'</p></div><button class="btn danger small" onclick="removeAdmin(\''+esc(a.id)+'\')">Удалить</button></div>').join("")+'</div>';document.getElementById("create-admin").onclick=createAdmin}catch(e){$("admin-management").textContent=e.message}}
@@ -65,5 +93,6 @@ $("register-club-btn").onclick=async()=>{try{await call("/api/admin/competitions
 $("delete-competition").onclick=window.deleteCompetition;
 $("add-match").onclick=async()=>{try{await call("/api/admin/matches",{method:"POST",body:JSON.stringify({competition_id:$("match-competition").value||null,home_club_id:$("home-club").value,away_club_id:$("away-club").value,kickoff:$("match-date").value||null,venue:$("match-venue").value})});await refresh();msg("Матч создан")}catch(e){msg(e.message,true)}};
 $("load-stats").onclick=loadStats;
+$("simulate-match").onclick=simulateAdminMatch;
 $("save-stats").onclick=async()=>{try{const stats=JSON.parse($("stats-json").value);if(!Array.isArray(stats))throw Error("Нужен JSON-массив");await call("/api/admin/matches/"+$("stats-match").value+"/stats",{method:"PUT",body:JSON.stringify({stats})});renderStats(stats);statsMsg("Статистика сохранена")}catch(e){statsMsg(e.message,true)}};
 </script></body></html>
