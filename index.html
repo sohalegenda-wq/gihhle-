@@ -108,7 +108,7 @@ async function loadClubs(){
   loaded=(data.clubs||[]).map(c=>({...c,players:(c.squad&&c.squad.players)||[],substitutes:(c.squad&&c.squad.substitutes)||[]}));
  }catch(error){
   const files=['examples/arsenal.json','examples/dedushki.json'];
-  loaded=await Promise.all(files.map(async path=>{const r=await fetch(path);if(!r.ok)throw new Error('Не удалось загрузить '+path);return r.json()}));
+  loaded=await Promise.all(files.map(async path=>{const r=await fetch(path);if(!r.ok)throw new Error('Не удалось загрузить '+path);const club=await r.json();club.id=club.id||({"Arsenal":"demo-arsenal","ФК Дедушки":"demo-dedushki"}[club.name]||null);return club}));
  }
  clubs=loaded;
  document.getElementById('overview-clubs').innerHTML=clubs.map(clubCard).join('')||'<div class="notice">Клубы пока не добавлены.</div>';
@@ -123,9 +123,9 @@ async function saveMatch(match){
   const player_stats=[...match.playerStats[match.home.name].map(p=>({...p,club_id:match.home.id,player_name:p.name})),...match.playerStats[match.away.name].map(p=>({...p,club_id:match.away.id,player_name:p.name}))];
   const response=await fetch("https://vfl-api.damal-mas123456789.workers.dev/api/matches/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({home_club_id:match.home.id,away_club_id:match.away.id,home_score:match.goals[match.home.name],away_score:match.goals[match.away.name],player_stats,report:{source:"browser-simulator",stats:match.stats,events:match.events}})});
   const data=await response.json();if(!response.ok)throw new Error(data.error||"API error");match.databaseId=data.id;savedToDatabase=true;
- }catch(error){console.warn("Матч остался только в этом браузере:",error)}
+ }catch(error){saveError=error.message||String(error);console.error("Ошибка сохранения матча в D1:",error)}
  const list=getSavedMatches();list.unshift(match);localStorage.setItem(STORAGE_KEY,JSON.stringify(list.slice(0,100)));renderSavedData();
- const note=document.createElement("div");note.className="notice";note.textContent=savedToDatabase?"Матч сохранён в базе VFL. Результат и индивидуальная статистика отправлены в D1.":"Матч сохранён только в этом браузере. Проверь подключение к API.";document.getElementById("match-report").appendChild(note);
+ const note=document.createElement("div");note.className="notice";note.textContent=savedToDatabase?"Матч сохранён в базе VFL. Результат и индивидуальная статистика отправлены в D1.":"Матч сохранён только на этом устройстве. Причина: "+(saveError||"не удалось подключиться к базе")+".";document.getElementById("match-report").appendChild(note);
 }
 function renderSavedData(){
  const matches=getSavedMatches(),clubsNow=clubs.map(c=>({name:c.name,played:0,w:0,d:0,l:0,gf:0,ga:0,pts:0}));
