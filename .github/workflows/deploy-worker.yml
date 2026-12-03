@@ -19,6 +19,8 @@ jobs:
 
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v3
+        env:
+          CLOUDFLARE_ACCOUNT_ID: d71caee38c448f4a110dc4ec4fb5f562
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: worker
