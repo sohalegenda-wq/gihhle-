@@ -19,15 +19,16 @@ async function listClubs(db) {
 function safeJson(value, fallback) {
   try { return JSON.parse(value); } catch { return fallback; }
 }
-async function listMatches(db) {
+async function listMatches(db, competitionId = null) {
   const { results } = await db.prepare(`
     SELECT m.*, h.name AS home_name, a.name AS away_name, c.name AS competition_name
     FROM matches m
     JOIN clubs h ON h.id = m.home_club_id
     JOIN clubs a ON a.id = m.away_club_id
     LEFT JOIN competitions c ON c.id = m.competition_id
+    WHERE (? IS NULL OR m.competition_id = ?)
     ORDER BY COALESCE(m.kickoff, m.created_at) DESC
-  `).all();
+  `).bind(competitionId, competitionId).all();
   return results.map(m => ({ ...m, report: safeJson(m.report_json, {}) }));
 }
 
@@ -47,9 +48,9 @@ export default {
         return json({ ok: true, service: "VFL API", database: "connected" });
       }
       if (request.method === "GET" && path === "/api/clubs") return json({ clubs: await listClubs(env.DB) });
-      if (request.method === "GET" && path === "/api/matches") return json({ matches: await listMatches(env.DB) });
+      if (request.method === "GET" && path === "/api/matches") return json({ matches: await listMatches(env.DB, url.searchParams.get("competition_id")) });
       if (request.method === "GET" && path === "/api/competitions") {
-        const { results } = await env.DB.prepare("SELECT * FROM competitions ORDER BY season DESC, name").all();
+        const { results } = await env.DB.prepare("SELECT * FROM competitions ORDER BY CASE category WHEN 'league' THEN 0 ELSE 1 END, season DESC, name").all();
         return json({ competitions: results });
       }
 
@@ -93,12 +94,26 @@ export default {
         return result.meta.changes ? json({ ok: true }) : json({ error: "Клуб не найден" }, 404);
       }
 
+      const standingsParts = path.split("/");
+      if (request.method === "GET" && standingsParts.length === 5 && standingsParts[1] === "api" && standingsParts[2] === "competitions" && standingsParts[4] === "standings") {
+        const competitionId = standingsParts[3];
+        const competition = await env.DB.prepare("SELECT * FROM competitions WHERE id=?").bind(competitionId).first();
+        if (!competition) return json({ error: "Турнир не найден" }, 404);
+        const query = "SELECT m.home_club_id,m.away_club_id,m.home_score,m.away_score,h.name AS home_name,a.name AS away_name FROM matches m JOIN clubs h ON h.id=m.home_club_id JOIN clubs a ON a.id=m.away_club_id WHERE m.competition_id=? AND m.status='played'";
+        const { results } = await env.DB.prepare(query).bind(competitionId).all();
+        const table = new Map();
+        const row = (clubId,name) => { if(!table.has(clubId)) table.set(clubId,{club_id:clubId,club_name:name,played:0,wins:0,draws:0,losses:0,goals_for:0,goals_against:0,goal_difference:0,points:0}); return table.get(clubId); };
+        for (const m of results) { const h=row(m.home_club_id,m.home_name), a=row(m.away_club_id,m.away_name); h.played++; a.played++; h.goals_for+=m.home_score; a.goals_for+=m.away_score; h.goals_against+=m.away_score; a.goals_against+=m.home_score; if(m.home_score>m.away_score){h.wins++;h.points+=3;a.losses++;} else if(m.home_score<m.away_score){a.wins++;a.points+=3;h.losses++;} else {h.draws++;a.draws++;h.points++;a.points++;} }
+        const standings=[...table.values()].map(x=>({...x,goal_difference:x.goals_for-x.goals_against})).sort((a,b)=>b.points-a.points||b.goal_difference-a.goal_difference||b.goals_for-a.goals_for||a.club_name.localeCompare(b.club_name));
+        return json({competition,standings,played_matches:results.length});
+      }
+
       if (request.method === "POST" && path === "/api/admin/competitions") {
         const data = await body(request);
         if (!data?.name?.trim()) return json({ error: "Укажите название турнира" }, 400);
         const competitionId = id();
-        await env.DB.prepare("INSERT INTO competitions (id,name,season,status) VALUES (?,?,?,?)")
-          .bind(competitionId, data.name.trim(), data.season || "2027/28", data.status || "upcoming").run();
+        await env.DB.prepare("INSERT INTO competitions (id,name,season,status,category) VALUES (?,?,?,?,?)")
+          .bind(competitionId, data.name.trim(), data.season || "2027/28", data.status || "upcoming", data.category === "europe" ? "europe" : "league").run();
         return json({ ok: true, id: competitionId }, 201);
       }
 
