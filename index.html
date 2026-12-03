@@ -153,8 +153,8 @@ function runBrowserMatch(home,away){
   if(rnd()<.42){const tackler=pick(def,['CB','LB','RB','LWB','RWB','CDM','DM','CM','LM','RM']);player(def,tackler.name).tackles++;if(rnd()<.18)events.push({minute,type:'Отбор',team:def.name,player:tackler.name})}
   const prob=Math.max(.25,Math.min(.68,.48*attack.attack*attack.control/defense.defense+(minute>=60&&goals[atk.name]<goals[def.name]?.08:0)));
   if(rnd()>prob)continue;
-  stats[atk.name].shots++;player(atk,shooter.name).shots++;
-  const shooter=pick(atk,['ST','CF','LW','RW','CAM','SS']);
+  stats[atk.name].shots++;
+  const shooter=pick(atk,['ST','CF','LW','RW','CAM','SS']);player(atk,shooter.name).shots++;
   if(rnd()>=Math.max(.22,Math.min(.57,.37*attack.attack/defense.defense))){events.push({minute,type:'Удар мимо',team:atk.name,player:shooter.name});continue}
   stats[atk.name].on++;
   const keeper=def.players.find(p=>p.position==='GK');
