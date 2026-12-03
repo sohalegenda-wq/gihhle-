@@ -68,6 +68,14 @@ export default {
         return json({ clubs: clubs.n, matches: matches.n, competitions: competitions.n });
       }
 
+      const membership = path.split("/");
+      if (request.method === "POST" && membership.length === 6 && membership[1] === "api" && membership[2] === "admin" && membership[3] === "competitions" && membership[5] === "clubs") {
+        const data = await body(request);
+        if (!data?.club_id) return json({ error: "Укажите клуб" }, 400);
+        await env.DB.prepare("INSERT OR IGNORE INTO competition_clubs (competition_id,club_id) VALUES (?,?)").bind(membership[4],data.club_id).run();
+        return json({ ok: true });
+      }
+
       if (request.method === "POST" && path === "/api/admin/clubs") {
         const data = await body(request);
         if (!data?.name?.trim()) return json({ error: "Укажите название клуба" }, 400);
@@ -99,11 +107,10 @@ export default {
         const competitionId = standingsParts[3];
         const competition = await env.DB.prepare("SELECT * FROM competitions WHERE id=?").bind(competitionId).first();
         if (!competition) return json({ error: "Турнир не найден" }, 404);
-        const query = "SELECT m.home_club_id,m.away_club_id,m.home_score,m.away_score,h.name AS home_name,a.name AS away_name FROM matches m JOIN clubs h ON h.id=m.home_club_id JOIN clubs a ON a.id=m.away_club_id WHERE m.competition_id=? AND m.status='played'";
-        const { results } = await env.DB.prepare(query).bind(competitionId).all();
-        const table = new Map();
-        const row = (clubId,name) => { if(!table.has(clubId)) table.set(clubId,{club_id:clubId,club_name:name,played:0,wins:0,draws:0,losses:0,goals_for:0,goals_against:0,goal_difference:0,points:0}); return table.get(clubId); };
-        for (const m of results) { const h=row(m.home_club_id,m.home_name), a=row(m.away_club_id,m.away_name); h.played++; a.played++; h.goals_for+=m.home_score; a.goals_for+=m.away_score; h.goals_against+=m.away_score; a.goals_against+=m.home_score; if(m.home_score>m.away_score){h.wins++;h.points+=3;a.losses++;} else if(m.home_score<m.away_score){a.wins++;a.points+=3;h.losses++;} else {h.draws++;a.draws++;h.points++;a.points++;} }
+        const { results: participants } = await env.DB.prepare("SELECT c.id AS club_id,c.name AS club_name FROM competition_clubs cc JOIN clubs c ON c.id=cc.club_id WHERE cc.competition_id=? ORDER BY c.name").bind(competitionId).all();
+        const { results } = await env.DB.prepare("SELECT home_club_id,away_club_id,home_score,away_score FROM matches WHERE competition_id=? AND status='played'").bind(competitionId).all();
+        const table = new Map(participants.map(c=>[c.club_id,{club_id:c.club_id,club_name:c.club_name,played:0,wins:0,draws:0,losses:0,goals_for:0,goals_against:0,goal_difference:0,points:0}]));
+        for (const m of results) { const h=table.get(m.home_club_id), a=table.get(m.away_club_id); if(!h||!a) continue; h.played++; a.played++; h.goals_for+=m.home_score; a.goals_for+=m.away_score; h.goals_against+=m.away_score; a.goals_against+=m.home_score; if(m.home_score>m.away_score){h.wins++;h.points+=3;a.losses++;} else if(m.home_score<m.away_score){a.wins++;a.points+=3;h.losses++;} else {h.draws++;a.draws++;h.points++;a.points++;} }
         const standings=[...table.values()].map(x=>({...x,goal_difference:x.goals_for-x.goals_against})).sort((a,b)=>b.points-a.points||b.goal_difference-a.goal_difference||b.goals_for-a.goals_for||a.club_name.localeCompare(b.club_name));
         return json({competition,standings,played_matches:results.length});
       }
