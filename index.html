@@ -62,7 +62,23 @@ function shortName(name){return name==="Arsenal"?"ARS":name==="ФК Дедушк
 function clubCard(c){return '<article class="club" role="button" tabindex="0" data-club="'+esc(c.name)+'"><div class="club-badge">'+esc(shortName(c.name))+'</div><div><h3>'+esc(c.name)+'</h3><p>'+esc(c.formation)+' · '+c.players.length+' игроков в основе</p></div><span class="pill">ПРОФИЛЬ ↗</span></article>'}
 function openClub(name){const c=clubs.find(x=>x.name===name);if(!c)return;document.getElementById('dialog-name').textContent=c.name;document.getElementById('dialog-meta').textContent=c.formation+' · '+c.players.length+' игроков в основе';document.getElementById('dialog-players').innerHTML=c.players.map((p,i)=>'<div class="player-row"><span>'+(i+1)+'. '+esc(p.name)+'</span><span>'+esc(p.position)+'</span></div>').join('');document.getElementById('dialog-bench').innerHTML=(c.substitutes||[]).length?c.substitutes.map(p=>'<div class="player-row"><span>'+esc(p.name)+'</span><span>'+esc(p.position)+'</span></div>').join(''):'<p class="muted">Запасные не указаны.</p>';document.getElementById('dialog-tactic').textContent=c.tactic||'Тактика пока не заполнена.';document.getElementById('club-dialog').showModal()}
 function bindClubCards(){document.querySelectorAll('[data-club]').forEach(el=>{const go=()=>openClub(el.dataset.club);el.addEventListener('click',go);el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}})})}
-async function loadClubs(){const files=['examples/arsenal.json','examples/dedushki.json'];const loaded=await Promise.all(files.map(async path=>{const r=await fetch(path);if(!r.ok)throw new Error('Не удалось загрузить '+path);return r.json()}));clubs=loaded;document.getElementById('overview-clubs').innerHTML=clubs.map(clubCard).join('');document.getElementById('all-clubs').innerHTML=clubs.map(clubCard).join('');document.getElementById('standings').innerHTML=clubs.map((c,i)=>'<tr><td class="rank">'+(i+1)+'</td><td class="club-cell">'+esc(c.name)+'</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num"><b>0</b></td></tr>').join('');bindClubCards();fillTeamSelects();renderSavedData()}
+async function loadClubs(){
+ const api='https://vfl-api.damal-mas123456789.workers.dev/api/clubs';
+ let loaded=[];
+ try{
+  const response=await fetch(api);
+  if(!response.ok)throw new Error('API unavailable');
+  const data=await response.json();
+  loaded=(data.clubs||[]).map(c=>({...c,players:(c.squad&&c.squad.players)||[],substitutes:(c.squad&&c.squad.substitutes)||[]}));
+ }catch(error){
+  const files=['examples/arsenal.json','examples/dedushki.json'];
+  loaded=await Promise.all(files.map(async path=>{const r=await fetch(path);if(!r.ok)throw new Error('Не удалось загрузить '+path);return r.json()}));
+ }
+ clubs=loaded;
+ document.getElementById('overview-clubs').innerHTML=clubs.map(clubCard).join('')||'<div class="notice">Клубы пока не добавлены.</div>';
+ document.getElementById('all-clubs').innerHTML=clubs.map(clubCard).join('')||'<div class="notice">Клубы пока не добавлены.</div>';
+ bindClubCards();fillTeamSelects();renderSavedData()
+}
 const STORAGE_KEY='vfl_matches_v1';
 function getSavedMatches(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]')}catch{return[]}}
 function saveMatch(match){const list=getSavedMatches();list.unshift(match);localStorage.setItem(STORAGE_KEY,JSON.stringify(list.slice(0,100)));renderSavedData()}
