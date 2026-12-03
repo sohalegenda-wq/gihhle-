@@ -86,6 +86,7 @@ export default {
       if (path.startsWith("/api/admin/")) {
         const admin = await authenticate(request, env);
         if (!admin) return json({ error: "Доступ запрещён: проверьте ключ администратора" }, 401);
+        if (admin.role === "editor" && request.method === "DELETE") return json({ error: "У редактора нет права удалять данные" }, 403);
 
         if (request.method === "GET" && path === "/api/admin/overview") {
           const [clubs, matches, competitions] = await Promise.all([
