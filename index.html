@@ -81,7 +81,16 @@ async function loadClubs(){
 }
 const STORAGE_KEY='vfl_matches_v1';
 function getSavedMatches(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]')}catch{return[]}}
-function saveMatch(match){const list=getSavedMatches();list.unshift(match);localStorage.setItem(STORAGE_KEY,JSON.stringify(list.slice(0,100)));renderSavedData()}
+async function saveMatch(match){
+ let savedToDatabase=false;
+ try{
+  const player_stats=[...match.playerStats[match.home.name].map(p=>({...p,club_id:match.home.id,player_name:p.name})),...match.playerStats[match.away.name].map(p=>({...p,club_id:match.away.id,player_name:p.name}))];
+  const response=await fetch("https://vfl-api.damal-mas123456789.workers.dev/api/matches/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({home_club_id:match.home.id,away_club_id:match.away.id,home_score:match.goals[match.home.name],away_score:match.goals[match.away.name],player_stats,report:{source:"browser-simulator",stats:match.stats,events:match.events}})});
+  const data=await response.json();if(!response.ok)throw new Error(data.error||"API error");match.databaseId=data.id;savedToDatabase=true;
+ }catch(error){console.warn("Матч остался только в этом браузере:",error)}
+ const list=getSavedMatches();list.unshift(match);localStorage.setItem(STORAGE_KEY,JSON.stringify(list.slice(0,100)));renderSavedData();
+ const note=document.createElement("div");note.className="notice";note.textContent=savedToDatabase?"Матч сохранён в базе VFL. Результат и индивидуальная статистика отправлены в D1.":"Матч сохранён только в этом браузере. Проверь подключение к API.";document.getElementById("match-report").appendChild(note);
+}
 function renderSavedData(){
  const matches=getSavedMatches(),clubsNow=clubs.map(c=>({name:c.name,played:0,w:0,d:0,l:0,gf:0,ga:0,pts:0}));
  matches.forEach(m=>{for(const side of ['home','away']){const name=m[side].name,row=clubsNow.find(x=>x.name===name);if(!row)continue;const gf=m.goals[name]||0,ga=m.goals[m[side==='home'?'away':'home'].name]||0;row.played++;row.gf+=gf;row.ga+=ga;if(gf>ga){if(side==='home')row.w++;else row.l++}else if(gf<ga){if(side==='home')row.l++;else row.w++}else row.d++}});
@@ -99,7 +108,7 @@ function runBrowserMatch(home,away){
  const factor=team=>({attack:1+tacticalFactor(team,['вертикал','контратак','фланг','ширин','direct'])*.025,control:1+tacticalFactor(team,['владен','коротк','розыгрыш','контроль мяча','possession'])*.025,defense:1+tacticalFactor(team,['низкий блок','глубокая оборона','страхует','компактн'])*.025});
  const hs=factor(home),as=factor(away),share=Math.max(.36,Math.min(.64,.5+(hs.control-as.control)*.15));
  const teams=[home,away],stats={},playerStats={},goals={[home.name]:0,[away.name]:0},events=[];
- teams.forEach(t=>{stats[t.name]={shots:0,on:0,corners:0,poss:0,fouls:0};playerStats[t.name]=t.players.map(p=>({name:p.name,position:p.position,goals:0,assists:0,tackles:0,saves:0}))});
+ teams.forEach(t=>{stats[t.name]={shots:0,on:0,corners:0,poss:0,fouls:0};playerStats[t.name]=t.players.map(p=>({name:p.name,position:p.position,goals:0,assists:0,tackles:0,saves:0,shots:0,interceptions:0,passes:0}))});
  const player=(team,name)=>playerStats[team.name].find(p=>p.name===name);
  const pick=(team,positions)=>{const pool=team.players.filter(p=>positions.includes(p.position));return(pool.length?pool:team.players)[Math.floor(rnd()*(pool.length?pool:team.players).length)]};
  for(let minute=3;minute<=90;minute+=3){
