@@ -22,6 +22,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: d71caee38c448f4a110dc4ec4fb5f562
         with:
+          accountId: d71caee38c448f4a110dc4ec4fb5f562
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: worker
           command: deploy
