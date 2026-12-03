@@ -120,7 +120,7 @@ export default {
         if (!data?.name?.trim()) return json({ error: "Укажите название турнира" }, 400);
         const competitionId = id();
         await env.DB.prepare("INSERT INTO competitions (id,name,season,status,category) VALUES (?,?,?,?,?)")
-          .bind(competitionId, data.name.trim(), data.season || "2027/28", data.status || "upcoming", data.category === "europe" ? "europe" : "league").run();
+          .bind(competitionId, data.name.trim(), data.season || "2026/27", data.status || "upcoming", data.category === "europe" ? "europe" : "league").run();
         return json({ ok: true, id: competitionId }, 201);
       }
 
