@@ -54,6 +54,8 @@ export default {
       if (request.method === "GET" && path === "/api/clubs") return json({ clubs: await listClubs(env.DB) });
       if (request.method === "GET" && path === "/api/matches") return json({ matches: await listMatches(env.DB, url.searchParams.get("competition_id")) });
       if (request.method === "POST" && path === "/api/matches/simulate") {
+        const simulatorAdmin = await authenticate(request, env);
+        if (!simulatorAdmin) return json({ error: "Симуляция доступна только администраторам VFL" }, 401);
         const data = await body(request);
         if (!data?.home_club_id || !data?.away_club_id || data.home_club_id === data.away_club_id ||
             !Number.isInteger(data.home_score) || !Number.isInteger(data.away_score) ||
