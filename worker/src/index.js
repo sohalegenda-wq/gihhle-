@@ -271,12 +271,11 @@ export default {
           SELECT s.club_id,c.name AS club_name,s.player_name,
             SUM(s.goals) AS goals,SUM(s.assists) AS assists,SUM(s.saves) AS saves,
             SUM(s.tackles) AS tackles,SUM(s.interceptions) AS interceptions,
-            SUM(s.shots) AS shots,SUM(s.passes) AS passes,COUNT(DISTINCT s.match_id) AS appearances,
-            ROUND(AVG(s.rating),2) AS average_rating
+            SUM(s.shots) AS shots,SUM(s.passes) AS passes,COUNT(DISTINCT s.match_id) AS appearances
           FROM match_player_stats s JOIN clubs c ON c.id=s.club_id JOIN matches m ON m.id=s.match_id
           WHERE m.status='played' AND (? IS NULL OR m.competition_id=?)
           GROUP BY s.club_id,s.player_name
-          ORDER BY goals DESC,assists DESC,saves DESC,average_rating DESC
+          ORDER BY goals DESC,assists DESC,saves DESC
         `).bind(competitionId, competitionId).all();
         return json({ players: results });
       }
